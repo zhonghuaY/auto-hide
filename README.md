@@ -32,6 +32,18 @@ To evaluate it on your Mac, compare sustained WindowServer CPU usage in Activity
 - Hiding does **not** quit or suspend an app. Background computation, downloads, and other work can continue.
 - Windows already minimised by an older version of Auto Hide need to be reopened manually once.
 
+## Download
+
+[Download Auto Hide v1.0.0 for Apple Silicon](https://github.com/vitobotta/auto-hide/releases/download/v1.0.0/Auto-Hide-v1.0.0-macos-arm64.zip) (**macOS 13 or later**). Intel Macs can [build from source](#build-locally).
+
+1. Extract the ZIP, then drag **Auto Hide.app** into **Applications**.
+2. Open the app. Its icon appears in the menu bar, not the Dock.
+3. To stop it, choose **Quit Auto Hide** from its menu-bar menu.
+
+The download is ad-hoc signed, **not Developer ID-signed or notarised**. If macOS blocks it, try opening it once, then use **System Settings > Privacy & Security > Open Anyway** only if you trust this download. No Accessibility or Screen Recording permission is required.
+
+The [release page](https://github.com/vitobotta/auto-hide/releases/tag/v1.0.0) includes the source code and a `SHA256SUMS` file for checking the ZIP's integrity.
+
 ## Requirements
 
 - **macOS 13 Ventura or later** to run the app.
