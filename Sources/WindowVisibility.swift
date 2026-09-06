@@ -14,17 +14,25 @@ func coveredWindowIDs(_ windows: [WindowSnapshot], displays: [CGRect]) -> Set<CG
     var covered = Set<CGWindowID>()
     var occluders: [CGRect] = []
 
-    for window in windows where window.layer == 0 {
+    for window in windows {
         if window.alpha == 0 || !hasVisibleArea(window.frame, displays: displays, occluders: occluders) {
             covered.insert(window.id)
         }
         // ponytail: bounds assume opaque rectangular content; per-pixel transparency
         // would require screen capture permission. Ignore faded windows and system overlays.
-        if window.alpha == 1 {
+        if window.layer == 0 && window.alpha == 1 {
             occluders.append(window.frame)
         }
     }
     return covered
+}
+
+func hiddenApplicationPIDs(_ all: [WindowSnapshot], onScreen: [WindowSnapshot], displays: [CGRect]) -> Set<Int32> {
+    let covered = coveredWindowIDs(onScreen, displays: displays)
+    // A menu-bar icon is not a visible document or floating window.
+    let statusLayer = Int(CGWindowLevelForKey(.statusWindow))
+    let visiblePIDs = Set(onScreen.lazy.filter { $0.layer != statusLayer && !covered.contains($0.id) }.map(\.ownerPID))
+    return Set(all.lazy.filter { $0.layer == 0 }.map(\.ownerPID)).subtracting(visiblePIDs)
 }
 
 private func hasVisibleArea(_ frame: CGRect, displays: [CGRect], occluders: [CGRect]) -> Bool {

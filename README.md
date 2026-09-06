@@ -1,0 +1,106 @@
+# Auto Hide
+
+Auto Hide is a small, native macOS menu-bar app that automatically hides apps whose windows are no longer visible. Its goal is to **lower CPU usage of the WindowServer process and make the system feel smoother**, especially when many applications are open.
+
+It uses macOS's native **Hide** behaviour rather than minimising individual windows. When none of a background app's document or floating windows is visible, Auto Hide hides that app. Switch back with **Command-Tab** or click its Dock icon to reveal its non-minimised windows again.
+
+The menu-bar menu contains just one action: **Quit Auto Hide**.
+
+## Why hide windows?
+
+WindowServer manages and composites the macOS desktop. Auto Hide is intended to reduce unnecessary window-related work by explicitly hiding applications you cannot currently see, without closing them or interrupting your workflow with minimised windows in the Dock.
+
+**Performance gains are a goal, not a guarantee.** macOS already detects covered windows, and applications differ in how they respond to being covered or hidden. Auto Hide also has a small scanning workload of its own. The effect on WindowServer CPU usage depends on your applications, displays, and workload; no measured CPU reduction is claimed here. [Apple's visibility guidance](https://developer.apple.com/library/archive/documentation/Performance/Conceptual/power_efficiency_guidelines_osx/WorkWhenVisible.html) explains how apps can stop unnecessary work when their windows are occluded.
+
+To evaluate it on your Mac, compare sustained WindowServer CPU usage in Activity Monitor with Auto Hide running and stopped, using the same apps, window arrangement, and display settings. Let window animations settle before comparing.
+
+## Behaviour
+
+- Hides **whole background applications**, not individual windows. One visible document or floating window keeps its app open.
+- Checks visibility across all connected displays. Even a partly visible window is left alone.
+- Never hides the foreground application.
+- Does not let an app's menu-bar icon prevent its covered document windows from being hidden.
+- Scans about once per second and requires stable invisibility before hiding. It rechecks visibility immediately before acting.
+- Pauses hiding while a mouse button is held, the displays are asleep, or the user session is inactive.
+- Leaves manually minimised windows minimised. Hiding and switching back do not undo manual minimisation.
+- Has no preferences, accounts, telemetry, or third-party runtime dependencies.
+
+### Limits to be aware of
+
+- **Hiding is app-wide, including across Spaces.** An app whose windows are only on another Mission Control Space can be hidden; this is not a per-window or per-Space operation.
+- Visibility is estimated from rectangular window bounds and window-level opacity, without capturing screen pixels. Unusually shaped windows or per-pixel transparency may be classified imperfectly.
+- Hiding does **not** quit or suspend an app. Background computation, downloads, and other work can continue.
+- Windows already minimised by an older version of Auto Hide need to be reopened manually once.
+
+## Requirements
+
+- **macOS 13 Ventura or later** to run the app.
+- A **Swift 6-capable Xcode or Xcode Command Line Tools installation** to build it, such as Xcode 16 or newer.
+- `make`, `git`, and the standard Apple development tools. No package manager or third-party libraries are needed.
+
+The Makefile builds a single-architecture app for the current build environment (`arm64` or `x86_64`), not a universal binary.
+
+## Build locally
+
+If you do not already have the Apple command-line tools, install them:
+
+```sh
+xcode-select --install
+```
+
+Check that your selected toolchain supports Swift 6:
+
+```sh
+xcrun swiftc --version
+```
+
+Clone and build:
+
+```sh
+git clone https://github.com/vitobotta/auto-hide.git
+cd auto-hide
+make
+```
+
+The build creates **`Auto Hide.app`** in the repository directory and ad-hoc signs it for local use. It is not Developer ID-signed or notarised.
+
+To try it without installing, first quit any existing copy of Auto Hide, then run:
+
+```sh
+open "Auto Hide.app"
+```
+
+Alternatively, `make run` builds and opens the app in one step. Its icon appears in the menu bar, not the Dock.
+
+## Install or update locally
+
+First quit any running copy using **Quit Auto Hide** in its menu-bar menu. Then drag the built **`Auto Hide.app`** into **Applications**, replacing the previous copy if necessary.
+
+Or, from the repository directory:
+
+```sh
+ditto "Auto Hide.app" "/Applications/Auto Hide.app"
+open "/Applications/Auto Hide.app"
+```
+
+Keep only one copy running at a time. To uninstall, quit Auto Hide and remove it from Applications.
+
+The app does not use Accessibility automation or screen capture, and does not request Accessibility or Screen Recording permission. The optional interactive development check below does use Accessibility to control its temporary fixture windows.
+
+## Development checks
+
+Run the visibility and debounce regression checks:
+
+```sh
+make check
+```
+
+An optional live check exercises whole-app hiding, visible sibling windows, native restoration, menu-bar icons, and preservation of manual minimisation:
+
+```sh
+make check-hiding
+```
+
+The live check requires **macOS 14 or later**, a running copy of the current Auto Hide build, and **Accessibility permission for the terminal running the check** under **System Settings > Privacy & Security > Accessibility**. It creates temporary apps and windows and changes the foreground app. Let it run without moving windows, using the mouse, or switching apps.
+
+Build output (`Auto Hide.app` and `.build/`) is excluded from version control.

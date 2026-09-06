@@ -1,4 +1,4 @@
-.PHONY: all run check check-restoration clean
+.PHONY: all run check check-hiding clean
 
 all:
 	mkdir -p "Auto Hide.app/Contents/MacOS"
@@ -14,11 +14,11 @@ check:
 	xcrun swiftc -swift-version 6 Sources/WindowVisibility.swift Tests/WindowVisibilityTests.swift -o .build/WindowVisibilityTests
 	.build/WindowVisibilityTests
 
-# Interactive: requires macOS 14+, the current app running, and Accessibility permission.
-check-restoration:
+# Interactive: requires macOS 14+, the current app running, and Accessibility permission for this check only.
+check-hiding:
 	mkdir -p .build
-	xcrun swiftc -swift-version 6 -parse-as-library Tests/WindowRestorationTests.swift -o .build/WindowRestorationTests
-	.build/WindowRestorationTests
+	xcrun swiftc -swift-version 6 -parse-as-library Tests/ApplicationHidingTests.swift -o .build/ApplicationHidingTests
+	.build/ApplicationHidingTests
 
 clean:
 	rm -rf .build "Auto Hide.app"

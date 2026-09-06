@@ -19,7 +19,7 @@ struct WindowVisibilityTests {
         let topRight = window(2, CGRect(x: 50, y: 0, width: 50, height: 50))
         assert(coveredWindowIDs([left, topRight, target], displays: [display]).isEmpty, "A bounding-box union must not fill an uncovered corner")
         assert(coveredWindowIDs([window(1, display, alpha: 0.5), target], displays: [display]).isEmpty, "Translucent windows do not cover windows behind them")
-        assert(coveredWindowIDs([window(1, display, layer: 25), target], displays: [display]).isEmpty, "Menus and system overlays must not trigger minimization")
+        assert(coveredWindowIDs([window(1, display, layer: 25), target], displays: [display]).isEmpty, "Menus and system overlays must not trigger hiding")
 
         let secondDisplay = CGRect(x: -100, y: 0, width: 100, height: 100)
         let spanning = window(3, CGRect(x: -50, y: 0, width: 100, height: 100))
@@ -27,9 +27,29 @@ struct WindowVisibilityTests {
         assert(coveredWindowIDs([target, spanning], displays: [display]) == [3], "Only the part on an attached display needs coverage")
         assert(coveredWindowIDs([window(4, CGRect(x: 200, y: 0, width: 50, height: 50))], displays: [display]) == [4], "Entirely off-display windows are invisible")
 
+        let cover = window(10, display, pid: 10)
+        let coveredSibling = window(11, display, pid: 20)
+        let visibleSibling = window(12, secondDisplay, pid: 20)
+        let stack = [cover, coveredSibling, visibleSibling]
+        assert(hiddenApplicationPIDs(stack, onScreen: stack, displays: [display, secondDisplay]).isEmpty,
+               "A visible sibling on another display must keep the whole app open")
+        assert(hiddenApplicationPIDs(stack, onScreen: [cover, coveredSibling], displays: [display]) == [20],
+               "An app becomes eligible only when none of its windows is visible")
+        let statusIcon = window(14, CGRect(x: -20, y: 0, width: 20, height: 20),
+                                layer: Int(CGWindowLevelForKey(.statusWindow)), pid: 20)
+        let statusStack = [statusIcon, cover, coveredSibling]
+        assert(hiddenApplicationPIDs(statusStack, onScreen: statusStack, displays: [display, secondDisplay]) == [20],
+               "An app's menu-bar icon must not prevent its covered document windows from being hidden")
+        let palette = window(13, secondDisplay, layer: 3, pid: 20)
+        assert(hiddenApplicationPIDs([cover, coveredSibling, palette], onScreen: [palette, cover, coveredSibling],
+                                     displays: [display, secondDisplay]).isEmpty,
+               "A visible floating window must keep its app open")
+        assert(hiddenApplicationPIDs([coveredSibling], onScreen: [], displays: [display]) == [20],
+               "Apps with windows outside the active Space are eligible")
+
         var tracker = HiddenWindowTracker()
         let key = WindowIdentity(id: 3, ownerPID: 1)
-        assert(tracker.update([target], now: 0).isEmpty, "Do not minimize during transient overlap")
+        assert(tracker.update([target], now: 0).isEmpty, "Do not hide during transient overlap")
         assert(tracker.update([target], now: 0.9).isEmpty)
         assert(tracker.update([target], now: 1) == [key], "Stable hidden windows become eligible")
         _ = tracker.update([], now: 2)
