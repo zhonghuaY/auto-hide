@@ -87,8 +87,31 @@ struct WindowVisibilityTests {
         assert(coveredWindowIDs(strips, displays: [display]).isEmpty,
                "Narrow occluder strips must not cover the window behind them")
 
-        var tracker = HiddenWindowTracker()
+        let areas = areaReports([left, right, target], onScreen: [left, right, target], displays: [display])
+        assert(areas == [AppArea(pid: 1, visiblePixels: 10000, coveredPixels: 10000)],
+               "Area report: the two covering halves stay visible, the covered window counts as dead")
+        let siblingAreas = areaReports([cover, coveredSibling, visibleSibling],
+                                       onScreen: [cover, coveredSibling, visibleSibling],
+                                       displays: [display, secondDisplay])
+        assert(siblingAreas.contains(AppArea(pid: 20, visiblePixels: 10000, coveredPixels: 10000)),
+               "Area report: a covered window and a visible sibling split one app's areas")
+        let notCovered = areaReports([left], onScreen: [left], displays: [display])
+        assert(notCovered == [AppArea(pid: 1, visiblePixels: 5000, coveredPixels: 0)],
+               "Area report: a lone window is fully visible")
+
         let key = WindowIdentity(id: 3, ownerPID: 1)
+        var slowTracker = HiddenWindowTracker()
+        assert(slowTracker.update([target], now: 0, stableFor: 180).isEmpty, "Long-stability tracking starts unsettled")
+        assert(slowTracker.update([target], now: 179, stableFor: 180).isEmpty)
+        assert(slowTracker.update([target], now: 180, stableFor: 180) == [key],
+               "Long-stability tracking settles after the configured time")
+
+        assert(WindowServerCPUMonitor.parseCPUTime("1181:25.02") == 1181 * 60 + 25.02, "ps MM:SS.ss parsing")
+        assert(WindowServerCPUMonitor.parseCPUTime("2:03:04") == 2 * 3600 + 3 * 60 + 4, "ps HH:MM:SS parsing")
+        assert(WindowServerCPUMonitor.parseCPUTime("1-02:03:04") == 86400 + 2 * 3600 + 3 * 60 + 4, "ps DD-HH:MM:SS parsing")
+        assert(WindowServerCPUMonitor.parseCPUTime("garbage") == nil, "Unparseable CPU time must not crash")
+
+        var tracker = HiddenWindowTracker()
         assert(tracker.update([target], now: 0).isEmpty, "Do not hide during transient overlap")
         assert(tracker.update([target], now: 0.9).isEmpty)
         assert(tracker.update([target], now: 1) == [key], "Stable hidden windows become eligible")

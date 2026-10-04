@@ -53,22 +53,51 @@ private func windowDump() -> WindowDump? {
     return WindowDump(all: all, onScreen: onScreen)
 }
 
+struct ScanResult {
+    var busy = false
+    var wsCPUPercent: Double = 0
+    var hiddenCount = 0
+    var parkedCount = 0
+    var deadPixels: Double = 0
+    var apps: [AppArea] = []
+}
+
 private actor ApplicationHider {
     private var tracker = HiddenWindowTracker()
+    private var tidyTracker = HiddenWindowTracker()
     private var otherSpace = OtherSpaceWindows()
     private var hiddenByUs: Set<Int32> = []
+    private var minimizedByUs: [WindowIdentity: CGRect] = [:]
     private var lastLayout: [WindowSnapshot]?
     private var lastAutoReveal: Double = 0
+    private var deepTidy = false
+    private var cpuMonitor: WindowServerCPUMonitor?
+
+    init() {
+        cpuMonitor = WindowServerCPUMonitor()
+    }
 
     func reset() {
         tracker = HiddenWindowTracker()
     }
 
     // The active Space changed: windows we could see may now live on another
-    // Space, and anything hidden may be visible there.
+    // Space, and anything hidden or parked may be visible there.
     func spaceChanged() {
         otherSpace.spaceDidChange()
+        showEverything()
+    }
+
+    func appBecameActive(_ pid: Int32) {
+        tracker = HiddenWindowTracker()
+        // A parked window must come back when its app is activated, or the app
+        // would unhide with nothing to show.
+        restoreMinimized(pid: pid)
+    }
+
+    func showEverything() {
         unhideAll()
+        restoreMinimized()
     }
 
     func unhideAll() {
@@ -79,13 +108,30 @@ private actor ApplicationHider {
         tracker = HiddenWindowTracker()
     }
 
-    // Returns true when something changed or was hidden (keep scanning fast).
-    func scan(displays: [CGRect], applicationPIDs: Set<Int32>) -> Bool {
+    func setDeepTidy(_ on: Bool) {
+        deepTidy = on
+        if !on { restoreMinimized() }
+    }
+
+    private func restoreMinimized(pid: Int32? = nil) {
+        guard !minimizedByUs.isEmpty else { return }
+        let keys = minimizedByUs.keys.filter { pid == nil || $0.ownerPID == pid }
+        for key in keys {
+            if let frame = minimizedByUs[key] {
+                _ = WindowMinimizer.setMinimized(pid: key.ownerPID, frame: frame, minimized: false)
+            }
+            minimizedByUs.removeValue(forKey: key)
+        }
+    }
+
+    func scan(displays: [CGRect], applicationPIDs: Set<Int32>) -> ScanResult {
         guard !displays.isEmpty, let dump = windowDump() else {
             reset()
-            return false
+            return ScanResult()
         }
         let now = ProcessInfo.processInfo.systemUptime
+        cpuMonitor?.sample(now: now)
+        let wsCPU = cpuMonitor?.percent ?? 0
         otherSpace.update(onScreen: Set(dump.onScreen.map(\.id)), live: Set(dump.all.map(\.id)))
         hiddenByUs = hiddenByUs.filter { NSRunningApplication(processIdentifier: $0)?.isHidden == true }
 
@@ -99,7 +145,7 @@ private actor ApplicationHider {
                 unhideAll()
                 lastLayout = nil
             }
-            return true
+            return ScanResult(busy: true, wsCPUPercent: wsCPU)
         }
         lastLayout = dump.layout
 
@@ -107,7 +153,8 @@ private actor ApplicationHider {
             .intersection(applicationPIDs)
             .subtracting(otherSpace.ownerPIDs(of: dump.all))
         let hidden = dump.all.filter { $0.layer == 0 && candidates.contains($0.ownerPID) }
-        let ready = tracker.update(hidden, now: now)
+        // When WindowServer is hot, settle faster so dead surfaces leave sooner.
+        let ready = tracker.update(hidden, now: now, stableFor: wsCPU >= 25 ? 0.5 : 1)
         var pending = Dictionary(grouping: hidden, by: \.ownerPID)
         var acted = false
 
@@ -133,10 +180,48 @@ private actor ApplicationHider {
             }
             if !hidThisPass { break }
         }
-        // Our own hides changed the on-screen set; absorb that change so it is
-        // not mistaken for an exposure of hidden windows.
-        if acted { lastLayout = nil }
-        return acted
+
+        // Deep Tidy: park covered background windows (minimise them) after they
+        // have been invisible for minutes. A minimised window keeps only a static
+        // Dock thumbnail, so the compositor stops working on it.
+        var tidied = false
+        if deepTidy, WindowMinimizer.isTrusted {
+            let coveredIDs = coveredWindowIDs(dump.onScreen, displays: displays)
+            let tidyCandidates = dump.onScreen.filter {
+                $0.layer == 0 && applicationPIDs.contains($0.ownerPID)
+                    && !hiddenByUs.contains($0.ownerPID)
+                    && (coveredIDs.contains($0.id) || $0.alpha == 0)
+            }
+            let tidyReady = tidyTracker.update(tidyCandidates, now: now, stableFor: 180)
+            for window in tidyCandidates {
+                let key = WindowIdentity(id: window.id, ownerPID: window.ownerPID)
+                guard tidyReady.contains(key), minimizedByUs[key] == nil else { continue }
+                if WindowMinimizer.setMinimized(pid: window.ownerPID, frame: window.frame, minimized: true) {
+                    minimizedByUs[key] = window.frame
+                    tidied = true
+                }
+            }
+        }
+
+        // Our own hides and parked windows changed the on-screen set; absorb that
+        // change so it is not mistaken for an exposure of hidden windows.
+        if acted || tidied { lastLayout = nil }
+
+        var result = ScanResult(busy: acted || tidied, wsCPUPercent: wsCPU,
+                                hiddenCount: hiddenByUs.count, parkedCount: minimizedByUs.count)
+        let areas = areaReports(dump.all, onScreen: dump.onScreen, displays: displays)
+        result.deadPixels = areas.reduce(0) { $0 + $1.coveredPixels }
+        result.apps = areas
+        return result
+    }
+}
+
+private final class DisplayModeTarget {
+    let displayID: CGDirectDisplayID
+    let refreshRate: Double
+    init(_ displayID: CGDirectDisplayID, _ refreshRate: Double) {
+        self.displayID = displayID
+        self.refreshRate = refreshRate
     }
 }
 
@@ -145,13 +230,19 @@ private actor ApplicationHider {
 final class AutoHide: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private var pauseItem: NSMenuItem!
+    private var deepTidyItem: NSMenuItem!
+    private var reportMenu = NSMenu()
+    private var compositorMenu = NSMenu()
+    private var displaysMenu = NSMenu()
     private var timer: Timer?
     private let hider = ApplicationHider()
     private var scanning = false
     private var sleeping = false
     private var sessionInactive = false
     private var paused = false
+    private var deepTidy = false
     private var interval: TimeInterval = 1
+    private var latestResult: ScanResult?
 
     static func main() {
         let app = NSApplication.shared
@@ -171,6 +262,16 @@ final class AutoHide: NSObject, NSApplicationDelegate {
         unhide.target = self
         pauseItem = menu.addItem(withTitle: "Pause Hiding", action: #selector(togglePause(_:)), keyEquivalent: "p")
         pauseItem.target = self
+        deepTidyItem = menu.addItem(withTitle: deepTidyTitle, action: #selector(toggleDeepTidy(_:)), keyEquivalent: "d")
+        deepTidyItem.target = self
+        deepTidyItem.state = .off
+        menu.addItem(.separator())
+
+        for (title, submenu) in [("Report", reportMenu), ("Compositor", compositorMenu), ("Displays", displaysMenu)] {
+            let item = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
+            submenu.delegate = self
+            item.submenu = submenu
+        }
         menu.addItem(.separator())
         let quit = menu.addItem(withTitle: "Quit Auto Hide", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         quit.target = NSApplication.shared
@@ -199,17 +300,116 @@ final class AutoHide: NSObject, NSApplicationDelegate {
         self.timer = timer
     }
 
+    private var deepTidyTitle: String {
+        if deepTidy && !WindowMinimizer.isTrusted { return "Deep Tidy (needs Accessibility)" }
+        return "Deep Tidy (park covered windows)"
+    }
+
+    // MARK: - Menu actions
+
     @objc private func unhideAll(_ sender: Any?) {
         interval = 1
-        Task { await hider.unhideAll() }
+        Task { await hider.showEverything() }
     }
 
     @objc private func togglePause(_ sender: Any?) {
         paused.toggle()
         pauseItem.title = paused ? "Resume Hiding" : "Pause Hiding"
         interval = 1
-        if paused { Task { await hider.unhideAll() } }
+        if paused { Task { await hider.showEverything() } }
     }
+
+    @objc private func toggleDeepTidy(_ sender: Any?) {
+        deepTidy.toggle()
+        if deepTidy && !WindowMinimizer.isTrusted { WindowMinimizer.requestTrust() }
+        Task { await hider.setDeepTidy(deepTidy) }
+        deepTidyItem.title = deepTidyTitle
+        deepTidyItem.state = deepTidy ? .on : .off
+        interval = 1
+    }
+
+    @objc private func toggleCompositor(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let setting = CompositorSettings(rawValue: raw) else { return }
+        setting.set(!setting.isEnabled)
+        rebuildCompositor(compositorMenu)
+    }
+
+    @objc private func toggleQuietMode(_ sender: Any?) {
+        let quiet = CompositorSettings.allCases.allSatisfy(\.isEnabled)
+        if quiet {
+            // Relax the reversible ones; leaving Stage Manager disabled is the
+            // safe default, so this never turns it on.
+            for setting in [CompositorSettings.reduceTransparency, .reduceMotion, .dockAutoHide] {
+                setting.set(false)
+            }
+        } else {
+            for setting in CompositorSettings.allCases { setting.set(true) }
+        }
+        rebuildCompositor(compositorMenu)
+    }
+
+    @objc private func applyDisplayMode(_ sender: NSMenuItem) {
+        guard let target = sender.representedObject as? DisplayModeTarget else { return }
+        interval = 1
+        _ = DisplayModes.apply(displayID: target.displayID, refreshRate: target.refreshRate)
+    }
+
+    // MARK: - Dynamic submenus
+
+    private func rebuildReport(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let result = latestResult
+        menu.addItem(withTitle: String(format: "WindowServer CPU: %.0f%%", result?.wsCPUPercent ?? 0),
+                     action: nil, keyEquivalent: "").isEnabled = false
+        menu.addItem(withTitle: "Hidden apps: \(result?.hiddenCount ?? 0) · Parked windows: \(result?.parkedCount ?? 0)",
+                     action: nil, keyEquivalent: "").isEnabled = false
+        menu.addItem(withTitle: String(format: "Covered area on screen: %.1f Mpx", (result?.deadPixels ?? 0) / 1_000_000),
+                     action: nil, keyEquivalent: "").isEnabled = false
+        if let apps = result?.apps, !apps.isEmpty {
+            menu.addItem(.separator())
+            for area in apps.prefix(6) {
+                let name = NSRunningApplication(processIdentifier: area.pid)?.localizedName ?? "pid \(area.pid)"
+                let title = String(format: "%@ — %.1f Mpx covered, %.1f Mpx visible",
+                                   name, area.coveredPixels / 1_000_000, area.visiblePixels / 1_000_000)
+                menu.addItem(withTitle: title, action: nil, keyEquivalent: "").isEnabled = false
+            }
+        }
+    }
+
+    private func rebuildCompositor(_ menu: NSMenu) {
+        menu.removeAllItems()
+        for setting in CompositorSettings.allCases {
+            let item = menu.addItem(withTitle: setting.title, action: #selector(toggleCompositor(_:)), keyEquivalent: "")
+            item.target = self
+            item.state = setting.isEnabled ? .on : .off
+            item.representedObject = setting.rawValue
+        }
+        menu.addItem(.separator())
+        let quiet = CompositorSettings.allCases.allSatisfy(\.isEnabled)
+        let item = menu.addItem(withTitle: quiet ? "Relax Quiet Mode" : "Enable Quiet Mode",
+                                action: #selector(toggleQuietMode(_:)), keyEquivalent: "")
+        item.target = self
+    }
+
+    private func rebuildDisplays(_ menu: NSMenu) {
+        menu.removeAllItems()
+        var lastDisplay: CGDirectDisplayID?
+        for option in DisplayModes.options() {
+            if option.displayID != lastDisplay {
+                if lastDisplay != nil { menu.addItem(.separator()) }
+                lastDisplay = option.displayID
+            }
+            let title = String(format: "%@ — %.0f Hz%@", option.displayName, option.refreshRate,
+                               option.isCurrent ? " (current)" : "")
+            let item = menu.addItem(withTitle: title,
+                                    action: option.isCurrent ? nil : #selector(applyDisplayMode(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = DisplayModeTarget(option.displayID, option.refreshRate)
+        }
+    }
+
+    // MARK: - Workspace and scanning
 
     @objc private func workspaceChanged(_ notification: Notification) {
         switch notification.name {
@@ -220,6 +420,11 @@ final class AutoHide: NSObject, NSApplicationDelegate {
         case NSWorkspace.activeSpaceDidChangeNotification:
             interval = 1
             Task { await hider.spaceChanged() }
+            return
+        case NSWorkspace.didActivateApplicationNotification:
+            interval = 1
+            let pid = (notification.object as? NSRunningApplication)?.processIdentifier ?? 0
+            Task { await hider.appBecameActive(pid) }
             return
         default: break
         }
@@ -243,9 +448,20 @@ final class AutoHide: NSObject, NSApplicationDelegate {
         }.map(\.processIdentifier))
         scanning = true
         Task {
-            let busy = await hider.scan(displays: displays, applicationPIDs: pids)
+            let result = await hider.scan(displays: displays, applicationPIDs: pids)
             scanning = false
-            interval = busy ? 1 : min(interval + 1, 3)
+            latestResult = result
+            // Fast cadence while something is changing or WindowServer is hot;
+            // stretch up to 5s when the desktop is quiet.
+            interval = (result.busy || result.wsCPUPercent >= 25) ? 1 : min(interval + 1, 5)
         }
+    }
+}
+
+extension AutoHide: NSMenuDelegate {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu === reportMenu { rebuildReport(menu) }
+        else if menu === compositorMenu { rebuildCompositor(menu) }
+        else if menu === displaysMenu { rebuildDisplays(menu) }
     }
 }

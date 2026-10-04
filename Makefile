@@ -11,7 +11,7 @@ run: all
 
 check:
 	mkdir -p .build
-	xcrun swiftc -swift-version 6 Sources/WindowVisibility.swift Tests/WindowVisibilityTests.swift -o .build/WindowVisibilityTests
+	xcrun swiftc -swift-version 6 Sources/WindowVisibility.swift Sources/WindowServerCPUMonitor.swift Tests/WindowVisibilityTests.swift -o .build/WindowVisibilityTests
 	.build/WindowVisibilityTests
 
 # Interactive: requires macOS 14+, the current app running, and Accessibility permission for this check only.

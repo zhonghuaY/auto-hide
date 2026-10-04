@@ -4,7 +4,7 @@ Auto Hide is a small, native macOS menu-bar app that automatically hides apps wh
 
 It uses macOS's native **Hide** behaviour rather than minimising individual windows. When none of a background app's document or floating windows is visible, Auto Hide hides that app. Switch back with **Command-Tab** or click its Dock icon to reveal its non-minimised windows again.
 
-The menu-bar menu offers **Unhide All** (reveal every hidden app at once), **Pause Hiding** (stop hiding until resumed — useful while presenting), and **Quit Auto Hide**.
+The menu-bar menu offers **Unhide All** (reveal every hidden app and restore parked windows), **Pause Hiding** (stop hiding until resumed — useful while presenting), optional **Deep Tidy**, and three submenus: **Report** (WindowServer CPU and per-app dead area), **Compositor** (settings toggles), and **Displays** (refresh-rate switching), plus **Quit Auto Hide**.
 
 ## Why hide windows?
 
@@ -22,7 +22,11 @@ To evaluate it on your Mac, compare sustained WindowServer CPU usage in Activity
 - Does not let an app's menu-bar icon prevent its covered document windows from being hidden.
 - Leaves apps alone when one of their windows lives on another Mission Control Space; those windows are not composited anyway, and hiding the app would make the window vanish when you switch to that Space.
 - Re-evaluates everything it hid whenever the window layout or the active Space changes, so a hidden window comes back as soon as whatever covered it goes away.
-- Scans about once per second, slowing to every three seconds when nothing changes, and requires stable invisibility before hiding. It rechecks visibility immediately before acting.
+- Scans about once per second, slowing to every five seconds when the desktop is quiet and WindowServer is idle, and speeding back up when WindowServer CPU rises or something changes. Requires stable invisibility before hiding (faster when WindowServer is hot) and rechecks visibility immediately before acting.
+- Optional **Deep Tidy** parks fully covered background windows by minimising them after about three minutes of invisibility: a minimised window keeps only a static Dock thumbnail, so the compositor stops working on it. Parked windows return when their app is activated, when you switch Spaces, or via **Unhide All**. Deep Tidy is the only feature that needs a permission (Accessibility, requested when you enable it).
+- The **Report** submenu shows WindowServer's CPU usage, how many apps are hidden and windows parked, and which apps keep the most covered (dead) area on screen.
+- The **Compositor** submenu toggles **Reduce Transparency**, **Reduce Motion**, **Dock Auto-Hide**, and **Disable Stage Manager** — settings that measurably cut compositor work — with a one-click **Quiet Mode**.
+- The **Displays** submenu switches a display between its refresh rates (fewer frames per second, less compositing) without opening System Settings.
 - Pauses hiding while a mouse button is held, the displays are asleep, or the user session is inactive.
 - Leaves manually minimised windows minimised. Hiding and switching back do not undo manual minimisation.
 - Has no preferences, accounts, telemetry, or third-party runtime dependencies.
@@ -100,7 +104,7 @@ open "/Applications/Auto Hide.app"
 
 Keep only one copy running at a time. To uninstall, quit Auto Hide and remove it from Applications.
 
-The app does not use Accessibility automation or screen capture, and does not request Accessibility or Screen Recording permission. The optional interactive development check below does use Accessibility to control its temporary fixture windows.
+Out of the box the app needs **no permissions at all**. The optional **Deep Tidy** mode uses Accessibility to minimise and restore windows and asks for that permission the first time you enable it; nothing else needs one. The optional interactive development check below also uses Accessibility to control its temporary fixture windows.
 
 ## Development checks
 

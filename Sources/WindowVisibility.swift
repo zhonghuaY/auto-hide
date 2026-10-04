@@ -113,7 +113,9 @@ struct WindowIdentity: Hashable, Sendable {
 struct HiddenWindowTracker {
     private var hidden: [WindowIdentity: (frame: CGRect, since: Double)] = [:]
 
-    mutating func update(_ windows: [WindowSnapshot], now: Double) -> Set<WindowIdentity> {
+    // stableFor: how long a window must keep its frame before it counts as
+    // settled (1s before hiding an app; minutes before parking a window).
+    mutating func update(_ windows: [WindowSnapshot], now: Double, stableFor: Double = 1) -> Set<WindowIdentity> {
         var next: [WindowIdentity: (frame: CGRect, since: Double)] = [:]
         var ready = Set<WindowIdentity>()
         for window in windows {
@@ -121,9 +123,35 @@ struct HiddenWindowTracker {
             let previous = hidden[key]
             let since = previous?.frame == window.frame ? previous!.since : now
             next[key] = (window.frame, since)
-            if now - since >= 1 { ready.insert(key) }
+            if now - since >= stableFor { ready.insert(key) }
         }
         hidden = next
         return ready
     }
+}
+
+// Per-app compositing picture: visible pixels keep the compositor busy with live
+// content; covered pixels are dead weight Auto Hide can remove.
+struct AppArea: Equatable, Sendable {
+    let pid: Int32
+    let visiblePixels: Double
+    let coveredPixels: Double
+}
+
+func areaReports(_ all: [WindowSnapshot], onScreen: [WindowSnapshot], displays: [CGRect]) -> [AppArea] {
+    let covered = coveredWindowIDs(onScreen, displays: displays)
+    var visible: [Int32: Double] = [:]
+    var dead: [Int32: Double] = [:]
+    for window in onScreen where window.layer == 0 {
+        let area = displays.reduce(0.0) { $0 + window.frame.intersection($1).width * window.frame.intersection($1).height }
+        guard area > 0 else { continue }
+        if covered.contains(window.id) || window.alpha == 0 {
+            dead[window.ownerPID, default: 0] += area
+        } else {
+            visible[window.ownerPID, default: 0] += area
+        }
+    }
+    let pids = Set(visible.keys).union(dead.keys)
+    return pids.map { AppArea(pid: $0, visiblePixels: visible[$0] ?? 0, coveredPixels: dead[$0] ?? 0) }
+        .sorted { $0.coveredPixels > $1.coveredPixels }
 }
