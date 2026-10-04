@@ -4,7 +4,7 @@ Auto Hide is a small, native macOS menu-bar app that automatically hides apps wh
 
 It uses macOS's native **Hide** behaviour rather than minimising individual windows. When none of a background app's document or floating windows is visible, Auto Hide hides that app. Switch back with **Command-Tab** or click its Dock icon to reveal its non-minimised windows again.
 
-The menu-bar menu contains just one action: **Quit Auto Hide**.
+The menu-bar menu offers **Unhide All** (reveal every hidden app at once), **Pause Hiding** (stop hiding until resumed — useful while presenting), and **Quit Auto Hide**.
 
 ## Why hide windows?
 
@@ -18,16 +18,19 @@ To evaluate it on your Mac, compare sustained WindowServer CPU usage in Activity
 
 - Hides **whole background applications**, not individual windows. One visible document or floating window keeps its app open.
 - Checks visibility across all connected displays. Even a partly visible window is left alone.
-- Never hides the foreground application.
+- Never hides the foreground application, or known meeting and presentation apps (Zoom, Microsoft Teams, Webex, FaceTime, Slack).
 - Does not let an app's menu-bar icon prevent its covered document windows from being hidden.
-- Scans about once per second and requires stable invisibility before hiding. It rechecks visibility immediately before acting.
+- Leaves apps alone when one of their windows lives on another Mission Control Space; those windows are not composited anyway, and hiding the app would make the window vanish when you switch to that Space.
+- Re-evaluates everything it hid whenever the window layout or the active Space changes, so a hidden window comes back as soon as whatever covered it goes away.
+- Scans about once per second, slowing to every three seconds when nothing changes, and requires stable invisibility before hiding. It rechecks visibility immediately before acting.
 - Pauses hiding while a mouse button is held, the displays are asleep, or the user session is inactive.
 - Leaves manually minimised windows minimised. Hiding and switching back do not undo manual minimisation.
 - Has no preferences, accounts, telemetry, or third-party runtime dependencies.
 
 ### Limits to be aware of
 
-- **Hiding is app-wide, including across Spaces.** An app whose windows are only on another Mission Control Space can be hidden; this is not a per-window or per-Space operation.
+- **Hiding is app-wide.** An app hidden on one Space is hidden everywhere. Auto Hide compensates: apps with windows on other Spaces are left alone, and everything it hid is revealed when you switch Spaces or when the window layout changes, but hiding is never a per-window or per-Space operation.
+- **Do not hide an app whose window you are sharing in a meeting.** Hiding removes the window from the screen, which can disturb or freeze the shared view. Meeting apps themselves are never hidden; if you share a window of another background app, choose **Pause Hiding** first. The **Unhide All** menu item reveals everything at once if a window ever seems to be missing.
 - Visibility is estimated from rectangular window bounds and window-level opacity, without capturing screen pixels. Unusually shaped windows or per-pixel transparency may be classified imperfectly.
 - Hiding does **not** quit or suspend an app. Background computation, downloads, and other work can continue.
 - Windows already minimised by an older version of Auto Hide need to be reopened manually once.
@@ -101,7 +104,7 @@ The app does not use Accessibility automation or screen capture, and does not re
 
 ## Development checks
 
-Run the visibility and debounce regression checks:
+Run the visibility and debounce regression checks (also run in GitHub Actions on every push):
 
 ```sh
 make check

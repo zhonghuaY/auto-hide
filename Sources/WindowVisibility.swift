@@ -27,12 +27,21 @@ func coveredWindowIDs(_ windows: [WindowSnapshot], displays: [CGRect]) -> Set<CG
     return covered
 }
 
-func hiddenApplicationPIDs(_ all: [WindowSnapshot], onScreen: [WindowSnapshot], displays: [CGRect]) -> Set<Int32> {
+// PIDs with at least one window the user can actually see.
+func visibleApplicationPIDs(_ onScreen: [WindowSnapshot], displays: [CGRect]) -> Set<Int32> {
     let covered = coveredWindowIDs(onScreen, displays: displays)
     // A menu-bar icon is not a visible document or floating window.
     let statusLayer = Int(CGWindowLevelForKey(.statusWindow))
-    let visiblePIDs = Set(onScreen.lazy.filter { $0.layer != statusLayer && !covered.contains($0.id) }.map(\.ownerPID))
-    return Set(all.lazy.filter { $0.layer == 0 }.map(\.ownerPID)).subtracting(visiblePIDs)
+    return Set(onScreen.lazy.filter { $0.layer != statusLayer && !covered.contains($0.id) }.map(\.ownerPID))
+}
+
+// Apps whose document windows exist but none of their windows is visible.
+func hiddenApplicationPIDs(_ all: [WindowSnapshot], visiblePIDs: Set<Int32>) -> Set<Int32> {
+    Set(all.lazy.filter { $0.layer == 0 }.map(\.ownerPID)).subtracting(visiblePIDs)
+}
+
+func hiddenApplicationPIDs(_ all: [WindowSnapshot], onScreen: [WindowSnapshot], displays: [CGRect]) -> Set<Int32> {
+    hiddenApplicationPIDs(all, visiblePIDs: visibleApplicationPIDs(onScreen, displays: displays))
 }
 
 private func hasVisibleArea(_ frame: CGRect, displays: [CGRect], occluders: [CGRect]) -> Bool {
@@ -62,8 +71,38 @@ private func hasVisibleArea(_ frame: CGRect, displays: [CGRect], occluders: [CGR
         }
         swap(&remaining, &next)
         if remaining.isEmpty { return false }
+        // Every occluder can split each remaining piece in four. If a pathological
+        // layout blows up the piece count, stay conservative and call the window
+        // visible rather than hide its app.
+        if remaining.count > 32 { return true }
     }
     return !remaining.isEmpty
+}
+
+// Windows on another Mission Control Space are not composited at all, so hiding
+// their apps gains no compositor work and surprises the user when they switch
+// back. Track which windows live on another Space and leave their apps alone.
+struct OtherSpaceWindows {
+    private var otherSpace: Set<CGWindowID> = []
+    private var lastOnScreen: Set<CGWindowID> = []
+
+    // The active Space changed: everything visible was on the Space we left.
+    mutating func spaceDidChange() {
+        otherSpace.formUnion(lastOnScreen)
+    }
+
+    // Called after every scan: forget closed windows and windows that are
+    // visible again. A window that merely minimises disappears without a Space
+    // change and is deliberately not treated as an other-Space window.
+    mutating func update(onScreen: Set<CGWindowID>, live: Set<CGWindowID>) {
+        otherSpace.formIntersection(live)
+        otherSpace.subtract(onScreen)
+        lastOnScreen = onScreen
+    }
+
+    func ownerPIDs(of windows: [WindowSnapshot]) -> Set<Int32> {
+        Set(windows.lazy.filter { otherSpace.contains($0.id) }.map(\.ownerPID))
+    }
 }
 
 struct WindowIdentity: Hashable, Sendable {

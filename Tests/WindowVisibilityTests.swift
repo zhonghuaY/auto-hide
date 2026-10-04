@@ -44,8 +44,48 @@ struct WindowVisibilityTests {
         assert(hiddenApplicationPIDs([cover, coveredSibling, palette], onScreen: [palette, cover, coveredSibling],
                                      displays: [display, secondDisplay]).isEmpty,
                "A visible floating window must keep its app open")
+        // The raw function treats off-Space windows as invisible; the app layer
+        // exempts other-Space windows via OtherSpaceWindows below.
         assert(hiddenApplicationPIDs([coveredSibling], onScreen: [], displays: [display]) == [20],
-               "Apps with windows outside the active Space are eligible")
+               "Apps with no on-screen windows are eligible at the function level")
+        let visible10 = visibleApplicationPIDs([cover, coveredSibling], displays: [display])
+        assert(visible10 == [10], "Only the covering app is visible in a two-app stack")
+        assert(hiddenApplicationPIDs([cover, coveredSibling], visiblePIDs: visible10) == [20],
+               "The split helpers must agree with the combined helper")
+
+        let spaceA = window(21, display, pid: 21)
+        let spaceB = window(22, display, pid: 22)
+        var spaces = OtherSpaceWindows()
+        spaces.update(onScreen: [21, 22], live: [21, 22])
+        spaces.spaceDidChange()
+        spaces.update(onScreen: [22], live: [21, 22])
+        assert(spaces.ownerPIDs(of: [spaceA, spaceB]) == [21],
+               "Only the window that moved to another Space exempts its app")
+        spaces.update(onScreen: [21, 22], live: [21, 22])
+        assert(spaces.ownerPIDs(of: [spaceA, spaceB]).isEmpty,
+               "Windows visible on the active Space must not exempt their apps")
+        var minimizeCase = OtherSpaceWindows()
+        minimizeCase.update(onScreen: [21], live: [21])
+        minimizeCase.update(onScreen: [], live: [21])
+        assert(minimizeCase.ownerPIDs(of: [spaceA]).isEmpty,
+               "A minimized window without a Space change must not exempt its app")
+        var closedCase = OtherSpaceWindows()
+        closedCase.update(onScreen: [21], live: [21])
+        closedCase.spaceDidChange()
+        closedCase.update(onScreen: [], live: [])
+        let recycled = window(21, display, pid: 23)
+        assert(closedCase.ownerPIDs(of: [recycled]).isEmpty,
+               "A recycled window ID must not inherit other-Space history")
+
+        // Staggered strips grow the visibility pieces past the conservative cap;
+        // the answer must stay correct (gaps are visible) and finish quickly.
+        var strips: [WindowSnapshot] = []
+        for index in 0..<40 {
+            strips.append(window(100 + CGWindowID(index), CGRect(x: Double(index) * 1.5, y: 0, width: 1, height: 100), pid: 50))
+        }
+        strips.append(target)
+        assert(coveredWindowIDs(strips, displays: [display]).isEmpty,
+               "Narrow occluder strips must not cover the window behind them")
 
         var tracker = HiddenWindowTracker()
         let key = WindowIdentity(id: 3, ownerPID: 1)
@@ -58,6 +98,6 @@ struct WindowVisibilityTests {
         assert(tracker.update([moved], now: 4).isEmpty, "Moving a window restarts the grace period")
         let reusedID = window(3, moved.frame, pid: 2)
         assert(tracker.update([reusedID], now: 5).isEmpty, "A recycled window ID must not inherit another process's history")
-        print("Visibility and debounce regression checks passed")
+        print("Visibility, debounce, and Space-exemption regression checks passed")
     }
 }
