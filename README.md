@@ -18,6 +18,7 @@ To evaluate it on your Mac, compare sustained WindowServer CPU usage in Activity
 
 - Hides **whole background applications**, not individual windows. One visible document or floating window keeps its app open.
 - Checks visibility across all connected displays. Even a partly visible window is left alone.
+- Counts only the **frontmost app's** windows as covering a background window. The window manager's window list does not report a reliable front-to-back order (verified on macOS 27), so background windows are never assumed to sit in front of each other — hiding slightly less is the safe trade-off.
 - Never hides the foreground application, or known meeting and presentation apps (Zoom, Microsoft Teams, Webex, FaceTime, Slack).
 - Does not let an app's menu-bar icon prevent its covered document windows from being hidden.
 - Leaves apps alone when one of their windows lives on another Mission Control Space; those windows are not composited anyway, and hiding the app would make the window vanish when you switch to that Space.

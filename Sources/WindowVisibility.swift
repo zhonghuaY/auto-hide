@@ -8,28 +8,48 @@ struct WindowSnapshot: Equatable, Sendable {
     let alpha: Double
 }
 
+// The window list's array order is not a reliable z-order on macOS 27: the
+// frontmost app's window is not listed first, and windows sitting below a
+// target are listed above it. Treating every earlier entry as a cover hides
+// apps whose sliver is genuinely visible (seen with Ghostty behind a Finder
+// pair + Discord). The one stacking fact that does hold without screen capture
+// is that the frontmost application's windows are above every other app's
+// windows — so only those count as occluders. Background-vs-background
+// overlaps stay "visible": hiding a little less is the safe direction.
+func trustedOccluders(_ windows: [WindowSnapshot], frontmostPID: Int32?) -> [(id: CGWindowID, frame: CGRect)] {
+    guard let frontmostPID else { return [] }
+    return windows.lazy
+        .filter {
+            // ponytail: bounds assume opaque rectangular content; per-pixel
+            // transparency would require screen capture permission. Ignore
+            // faded windows and system overlays.
+            $0.ownerPID == frontmostPID && $0.layer == 0 && $0.alpha == 1
+                // The active app's menu-bar strip is a real layer-0 window
+                // spanning the top edge; it never covers a document.
+                && !($0.frame.minY <= 0 && $0.frame.height <= 32)
+        }
+        .map { (id: $0.id, frame: $0.frame) }
+}
+
 // WindowServer lists even completely covered windows as "on screen".
-// Subtract the windows above each window from its area on every display.
-func coveredWindowIDs(_ windows: [WindowSnapshot], displays: [CGRect]) -> Set<CGWindowID> {
+// Subtract the trusted occluders (never a window covering itself) from each
+// window's area on every display.
+func coveredWindowIDs(_ windows: [WindowSnapshot], displays: [CGRect], frontmostPID: Int32?) -> Set<CGWindowID> {
+    let occluders = trustedOccluders(windows, frontmostPID: frontmostPID)
     var covered = Set<CGWindowID>()
-    var occluders: [CGRect] = []
 
     for window in windows {
-        if window.alpha == 0 || !hasVisibleArea(window.frame, displays: displays, occluders: occluders) {
+        let frames = occluders.lazy.filter { $0.id != window.id }.map(\.frame)
+        if window.alpha == 0 || !hasVisibleArea(window.frame, displays: displays, occluders: Array(frames)) {
             covered.insert(window.id)
-        }
-        // ponytail: bounds assume opaque rectangular content; per-pixel transparency
-        // would require screen capture permission. Ignore faded windows and system overlays.
-        if window.layer == 0 && window.alpha == 1 {
-            occluders.append(window.frame)
         }
     }
     return covered
 }
 
 // PIDs with at least one window the user can actually see.
-func visibleApplicationPIDs(_ onScreen: [WindowSnapshot], displays: [CGRect]) -> Set<Int32> {
-    let covered = coveredWindowIDs(onScreen, displays: displays)
+func visibleApplicationPIDs(_ onScreen: [WindowSnapshot], displays: [CGRect], frontmostPID: Int32?) -> Set<Int32> {
+    let covered = coveredWindowIDs(onScreen, displays: displays, frontmostPID: frontmostPID)
     // A menu-bar icon is not a visible document or floating window.
     let statusLayer = Int(CGWindowLevelForKey(.statusWindow))
     return Set(onScreen.lazy.filter { $0.layer != statusLayer && !covered.contains($0.id) }.map(\.ownerPID))
@@ -40,11 +60,16 @@ func hiddenApplicationPIDs(_ all: [WindowSnapshot], visiblePIDs: Set<Int32>) -> 
     Set(all.lazy.filter { $0.layer == 0 }.map(\.ownerPID)).subtracting(visiblePIDs)
 }
 
-func hiddenApplicationPIDs(_ all: [WindowSnapshot], onScreen: [WindowSnapshot], displays: [CGRect]) -> Set<Int32> {
-    hiddenApplicationPIDs(all, visiblePIDs: visibleApplicationPIDs(onScreen, displays: displays))
+func hiddenApplicationPIDs(
+    _ all: [WindowSnapshot],
+    onScreen: [WindowSnapshot],
+    displays: [CGRect],
+    frontmostPID: Int32?
+) -> Set<Int32> {
+    hiddenApplicationPIDs(all, visiblePIDs: visibleApplicationPIDs(onScreen, displays: displays, frontmostPID: frontmostPID))
 }
 
-private func hasVisibleArea(_ frame: CGRect, displays: [CGRect], occluders: [CGRect]) -> Bool {
+func hasVisibleArea(_ frame: CGRect, displays: [CGRect], occluders: [CGRect]) -> Bool {
     var remaining = displays.map { frame.intersection($0) }.filter { !$0.isEmpty && !$0.isNull }
     var next: [CGRect] = []
 
@@ -138,8 +163,8 @@ struct AppArea: Equatable, Sendable {
     let coveredPixels: Double
 }
 
-func areaReports(_ all: [WindowSnapshot], onScreen: [WindowSnapshot], displays: [CGRect]) -> [AppArea] {
-    let covered = coveredWindowIDs(onScreen, displays: displays)
+func areaReports(_ all: [WindowSnapshot], onScreen: [WindowSnapshot], displays: [CGRect], frontmostPID: Int32?) -> [AppArea] {
+    let covered = coveredWindowIDs(onScreen, displays: displays, frontmostPID: frontmostPID)
     var visible: [Int32: Double] = [:]
     var dead: [Int32: Double] = [:]
     for window in onScreen where window.layer == 0 {

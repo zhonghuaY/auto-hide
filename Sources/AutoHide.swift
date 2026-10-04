@@ -124,7 +124,7 @@ private actor ApplicationHider {
         }
     }
 
-    func scan(displays: [CGRect], applicationPIDs: Set<Int32>) -> ScanResult {
+    func scan(displays: [CGRect], applicationPIDs: Set<Int32>, frontmostPID: Int32?) -> ScanResult {
         guard !displays.isEmpty, let dump = windowDump() else {
             reset()
             return ScanResult()
@@ -149,7 +149,7 @@ private actor ApplicationHider {
         }
         lastLayout = dump.layout
 
-        let candidates = hiddenApplicationPIDs(dump.all, onScreen: dump.onScreen, displays: displays)
+        let candidates = hiddenApplicationPIDs(dump.all, onScreen: dump.onScreen, displays: displays, frontmostPID: frontmostPID)
             .intersection(applicationPIDs)
             .subtracting(otherSpace.ownerPIDs(of: dump.all))
         let hidden = dump.all.filter { $0.layer == 0 && candidates.contains($0.ownerPID) }
@@ -163,7 +163,7 @@ private actor ApplicationHider {
         for _ in 0..<3 {
             guard !pending.isEmpty, let fresh = windowDump() else { break }
             lastLayout = fresh.layout
-            let freshVisible = visibleApplicationPIDs(fresh.onScreen, displays: displays)
+            let freshVisible = visibleApplicationPIDs(fresh.onScreen, displays: displays, frontmostPID: frontmostPID)
             var hidThisPass = false
             for (pid, records) in pending {
                 guard records.allSatisfy({ ready.contains(WindowIdentity(id: $0.id, ownerPID: pid)) }),
@@ -186,7 +186,7 @@ private actor ApplicationHider {
         // Dock thumbnail, so the compositor stops working on it.
         var tidied = false
         if deepTidy, WindowMinimizer.isTrusted {
-            let coveredIDs = coveredWindowIDs(dump.onScreen, displays: displays)
+            let coveredIDs = coveredWindowIDs(dump.onScreen, displays: displays, frontmostPID: frontmostPID)
             let tidyCandidates = dump.onScreen.filter {
                 $0.layer == 0 && applicationPIDs.contains($0.ownerPID)
                     && !hiddenByUs.contains($0.ownerPID)
@@ -209,7 +209,7 @@ private actor ApplicationHider {
 
         var result = ScanResult(busy: acted || tidied, wsCPUPercent: wsCPU,
                                 hiddenCount: hiddenByUs.count, parkedCount: minimizedByUs.count)
-        let areas = areaReports(dump.all, onScreen: dump.onScreen, displays: displays)
+        let areas = areaReports(dump.all, onScreen: dump.onScreen, displays: displays, frontmostPID: frontmostPID)
         result.deadPixels = areas.reduce(0) { $0 + $1.coveredPixels }
         result.apps = areas
         return result
@@ -446,9 +446,10 @@ final class AutoHide: NSObject, NSApplicationDelegate {
         let pids = Set(NSWorkspace.shared.runningApplications.filter {
             $0.activationPolicy == .regular && !$0.isActive && !$0.isHidden && !isMeetingApp($0)
         }.map(\.processIdentifier))
+        let frontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         scanning = true
         Task {
-            let result = await hider.scan(displays: displays, applicationPIDs: pids)
+            let result = await hider.scan(displays: displays, applicationPIDs: pids, frontmostPID: frontmostPID)
             scanning = false
             latestResult = result
             // Fast cadence while something is changing or WindowServer is hot;
