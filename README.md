@@ -16,7 +16,7 @@ To evaluate it on your Mac, compare sustained WindowServer CPU usage in Activity
 
 ## Behaviour
 
-- Hides **whole background applications**, not individual windows. One visible document or floating window keeps its app open.
+- Hides **whole background applications**, not individual windows. One visible document or floating window keeps its app open — and so does an overlay or HUD above the normal window level (a quick-action panel like BoltAI's shortcut research window), which draws over other apps' windows even where the rectangles overlap.
 - Checks visibility across all connected displays. Even a partly visible window is left alone.
 - Counts only the **frontmost app's** windows as covering a background window. The window manager's window list does not report a reliable front-to-back order (verified on macOS 27), so background windows are never assumed to sit in front of each other — hiding slightly less is the safe trade-off.
 - Never hides the foreground application, or known meeting and presentation apps (Zoom, Microsoft Teams, Webex, FaceTime, Slack).
@@ -36,13 +36,13 @@ To evaluate it on your Mac, compare sustained WindowServer CPU usage in Activity
 
 - **Hiding is app-wide.** An app hidden on one Space is hidden everywhere. Auto Hide compensates: apps with windows on other Spaces are left alone, and everything it hid is revealed when you switch Spaces or when the window layout changes, but hiding is never a per-window or per-Space operation.
 - **Do not hide an app whose window you are sharing in a meeting.** Hiding removes the window from the screen, which can disturb or freeze the shared view. Meeting apps themselves are never hidden; if you share a window of another background app, choose **Pause Hiding** first. The **Unhide All** menu item reveals everything at once if a window ever seems to be missing.
-- Visibility is estimated from rectangular window bounds and window-level opacity, without capturing screen pixels. Unusually shaped windows or per-pixel transparency may be classified imperfectly.
+- Visibility is estimated from rectangular window bounds and window-level opacity, without capturing screen pixels. Unusually shaped windows or per-pixel transparency may be classified imperfectly. Windows above the normal level (overlays, HUDs, open menus) count as visible whenever they intersect a display; menu-bar strips and status items do not.
 - Hiding does **not** quit or suspend an app. Background computation, downloads, and other work can continue.
 - Windows already minimised by an older version of Auto Hide need to be reopened manually once.
 
 ## Download
 
-[Download Auto Hide v1.0.0 for Apple Silicon](https://github.com/vitobotta/auto-hide/releases/download/v1.0.0/Auto-Hide-v1.0.0-macos-arm64.zip) (**macOS 13 or later**). Intel Macs can [build from source](#build-locally).
+[Download Auto Hide v1.0.1 for Apple Silicon](https://github.com/vitobotta/auto-hide/releases/download/v1.0.1/Auto-Hide-v1.0.1-macos-arm64.zip) (**macOS 13 or later**). Intel Macs can [build from source](#build-locally).
 
 1. Extract the ZIP, then drag **Auto Hide.app** into **Applications**.
 2. Open the app. Its icon appears in the menu bar, not the Dock.
@@ -50,7 +50,7 @@ To evaluate it on your Mac, compare sustained WindowServer CPU usage in Activity
 
 The download is ad-hoc signed, **not Developer ID-signed or notarised**. If macOS blocks it, try opening it once, then use **System Settings > Privacy & Security > Open Anyway** only if you trust this download. No Accessibility or Screen Recording permission is required.
 
-The [release page](https://github.com/vitobotta/auto-hide/releases/tag/v1.0.0) includes the source code and a `SHA256SUMS` file for checking the ZIP's integrity.
+The [release page](https://github.com/vitobotta/auto-hide/releases/tag/v1.0.1) includes the source code and a `SHA256SUMS` file for checking the ZIP's integrity.
 
 ## Requirements
 

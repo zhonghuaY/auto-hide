@@ -39,20 +39,41 @@ func coveredWindowIDs(_ windows: [WindowSnapshot], displays: [CGRect], frontmost
     var covered = Set<CGWindowID>()
 
     for window in windows {
-        let frames = occluders.lazy.filter { $0.id != window.id }.map(\.frame)
-        if window.alpha == 0 || !hasVisibleArea(window.frame, displays: displays, occluders: Array(frames)) {
+        if window.alpha == 0 {
+            covered.insert(window.id)
+            continue
+        }
+        // Windows above the normal layer — overlays, HUDs, floating panels like
+        // BoltAI's shortcut research panel — draw above the frontmost app's
+        // ordinary windows even where the rectangles overlap, so those
+        // rectangles must not count as covering them. Only windows at or below
+        // the normal layer can be covered by the frontmost app's layer-0
+        // windows.
+        let occluderFrames: [CGRect] = window.layer > 0 ? []
+            : occluders.lazy.filter { $0.id != window.id }.map(\.frame)
+        if !hasVisibleArea(window.frame, displays: displays, occluders: occluderFrames) {
             covered.insert(window.id)
         }
     }
     return covered
 }
 
+// A menu-bar strip or status-item window: thin chrome hugging the top edge of
+// a display. Not content — an app's menu-bar icon must not keep its covered
+// document windows alive. A real overlay (a HUD or quick-input panel, even one
+// at the status level) is window-sized and does keep its app open.
+func isMenuBarChrome(_ window: WindowSnapshot, displays: [CGRect]) -> Bool {
+    guard window.layer == Int(CGWindowLevelForKey(.statusWindow)),
+          window.frame.height <= 32 else { return false }
+    return displays.contains { abs(window.frame.minY - $0.minY) <= 4 }
+}
+
 // PIDs with at least one window the user can actually see.
 func visibleApplicationPIDs(_ onScreen: [WindowSnapshot], displays: [CGRect], frontmostPID: Int32?) -> Set<Int32> {
     let covered = coveredWindowIDs(onScreen, displays: displays, frontmostPID: frontmostPID)
-    // A menu-bar icon is not a visible document or floating window.
-    let statusLayer = Int(CGWindowLevelForKey(.statusWindow))
-    return Set(onScreen.lazy.filter { $0.layer != statusLayer && !covered.contains($0.id) }.map(\.ownerPID))
+    return Set(onScreen.lazy
+        .filter { !isMenuBarChrome($0, displays: displays) && !covered.contains($0.id) }
+        .map(\.ownerPID))
 }
 
 // Apps whose document windows exist but none of their windows is visible.

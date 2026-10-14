@@ -62,6 +62,35 @@ struct WindowVisibilityTests {
         assert(hiddenApplicationPIDs([cover, coveredSibling, palette], onScreen: [palette, cover, coveredSibling],
                                      displays: [display, secondDisplay], frontmostPID: 10).isEmpty,
                "A visible floating window must keep its app open")
+
+        // Regression (2026-10-14, BoltAI's shortcut research panel): an overlay
+        // above the normal layer draws over the frontmost app's ordinary
+        // windows even where the rectangles overlap, so those rectangles must
+        // not count as covering it — and its app must not be hidden while the
+        // overlay is up.
+        let overlay = window(15, CGRect(x: 20, y: 20, width: 60, height: 40), layer: 3, pid: 20)
+        assert(coveredWindowIDs([cover, overlay], displays: [display], frontmostPID: 10).isEmpty,
+               "An overlay above the normal layer cannot be covered by the frontmost app's windows")
+        assert(hiddenApplicationPIDs([cover, coveredSibling, overlay],
+                                     onScreen: [cover, coveredSibling, overlay],
+                                     displays: [display], frontmostPID: 10).isEmpty,
+               "A background app showing an overlay must not be hidden")
+        let statusLevelOverlay = window(16, CGRect(x: 20, y: 30, width: 60, height: 40),
+                                        layer: Int(CGWindowLevelForKey(.statusWindow)), pid: 20)
+        assert(hiddenApplicationPIDs([cover, coveredSibling, statusLevelOverlay],
+                                     onScreen: [cover, coveredSibling, statusLevelOverlay],
+                                     displays: [display], frontmostPID: 10).isEmpty,
+               "A window-sized overlay at the status level is content, not a menu-bar icon")
+        let fadedOverlay = window(17, CGRect(x: 20, y: 20, width: 60, height: 40), alpha: 0, layer: 3, pid: 20)
+        assert(hiddenApplicationPIDs([cover, coveredSibling, fadedOverlay],
+                                     onScreen: [cover, coveredSibling, fadedOverlay],
+                                     displays: [display], frontmostPID: 10) == [20],
+               "An invisible overlay must not keep its app open")
+        let offDisplayOverlay = window(18, CGRect(x: 200, y: 20, width: 60, height: 40), layer: 3, pid: 20)
+        assert(hiddenApplicationPIDs([cover, coveredSibling, offDisplayOverlay],
+                                     onScreen: [cover, coveredSibling, offDisplayOverlay],
+                                     displays: [display], frontmostPID: 10) == [20],
+               "An off-display overlay must not keep its app open")
         // The raw function treats off-Space windows as invisible; the app layer
         // exempts other-Space windows via OtherSpaceWindows below.
         assert(hiddenApplicationPIDs([coveredSibling], onScreen: [], displays: [display], frontmostPID: 10) == [20],
