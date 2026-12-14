@@ -1,0 +1,35 @@
+name: build-intel
+
+on:
+  workflow_dispatch:
+  push:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build x86_64 app (cross-compile from arm64 runner)
+        run: make all ARCH=x86_64
+
+      - name: Verify binary architecture
+        run: |
+          file "Auto Hide.app/Contents/MacOS/Auto Hide"
+          lipo -info "Auto Hide.app/Contents/MacOS/Auto Hide"
+
+      - name: Run visibility checks (native arm64, logic is arch-independent)
+        run: make check
+
+      - name: Package zip + checksums
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent "Auto Hide.app" "Auto-Hide-v1.0.1-macos-x86_64.zip"
+          shasum -a 256 "Auto-Hide-v1.0.1-macos-x86_64.zip" | tee SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: auto-hide-macos-intel
+          path: |
+            Auto-Hide-v1.0.1-macos-x86_64.zip
+            SHA256SUMS
+          if-no-files-found: error

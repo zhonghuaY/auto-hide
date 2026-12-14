@@ -1,8 +1,10 @@
 .PHONY: all run check check-hiding clean
 
+ARCH ?= $(shell uname -m)
+
 all:
 	mkdir -p "Auto Hide.app/Contents/MacOS"
-	xcrun swiftc -swift-version 6 -O -whole-module-optimization -target $(shell uname -m)-apple-macosx13.0 Sources/*.swift -o "Auto Hide.app/Contents/MacOS/Auto Hide"
+	xcrun swiftc -swift-version 6 -O -whole-module-optimization -target $(ARCH)-apple-macosx13.0 Sources/*.swift -o "Auto Hide.app/Contents/MacOS/Auto Hide"
 	cp Info.plist "Auto Hide.app/Contents/Info.plist"
 	codesign --force --sign - "Auto Hide.app"
 
