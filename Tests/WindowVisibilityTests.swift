@@ -156,7 +156,8 @@ struct WindowVisibilityTests {
 
         assert(WindowServerCPUMonitor.parseCPUTime("1181:25.02") == 1181 * 60 + 25.02, "ps MM:SS.ss parsing")
         assert(WindowServerCPUMonitor.parseCPUTime("2:03:04") == 2 * 3600 + 3 * 60 + 4, "ps HH:MM:SS parsing")
-        assert(WindowServerCPUMonitor.parseCPUTime("1-02:03:04") == 86400 + 2 * 3600 + 3 * 60 + 4, "ps DD-HH:MM:SS parsing")
+        let daySeconds: TimeInterval = 86400 + 2 * 3600 + 3 * 60 + 4
+        assert(WindowServerCPUMonitor.parseCPUTime("1-02:03:04") == daySeconds, "ps DD-HH:MM:SS parsing")
         assert(WindowServerCPUMonitor.parseCPUTime("garbage") == nil, "Unparseable CPU time must not crash")
 
         var tracker = HiddenWindowTracker()
