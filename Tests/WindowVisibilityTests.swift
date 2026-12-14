@@ -154,9 +154,11 @@ struct WindowVisibilityTests {
         assert(slowTracker.update([target], now: 180, stableFor: 180) == [key],
                "Long-stability tracking settles after the configured time")
 
-        assert(WindowServerCPUMonitor.parseCPUTime("1181:25.02") == 1181 * 60 + 25.02, "ps MM:SS.ss parsing")
-        assert(WindowServerCPUMonitor.parseCPUTime("2:03:04") == 2 * 3600 + 3 * 60 + 4, "ps HH:MM:SS parsing")
-        let daySeconds: TimeInterval = 86400 + 2 * 3600 + 3 * 60 + 4
+        let minuteSeconds: Double = 1181 * 60
+        assert(WindowServerCPUMonitor.parseCPUTime("1181:25.02") == minuteSeconds + 25.02, "ps MM:SS.ss parsing")
+        let twoHourSeconds: Double = 2 * 3600 + 3 * 60 + 4
+        assert(WindowServerCPUMonitor.parseCPUTime("2:03:04") == twoHourSeconds, "ps HH:MM:SS parsing")
+        let daySeconds: Double = 86400 + 2 * 3600 + 3 * 60 + 4
         assert(WindowServerCPUMonitor.parseCPUTime("1-02:03:04") == daySeconds, "ps DD-HH:MM:SS parsing")
         assert(WindowServerCPUMonitor.parseCPUTime("garbage") == nil, "Unparseable CPU time must not crash")
 
